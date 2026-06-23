@@ -60,6 +60,27 @@ def test_dem_to_check_matrices():
     assert np.allclose(mats.priors, np.array([0.22, 0.2, 0.46]))
 
 
+def test_dem_to_check_matrices_observable_collision():
+    dem = stim.DetectorErrorModel(
+        """
+        error(0.3) D0
+        error(0.1) D0 L0
+        """
+    )
+
+    mats = detector_error_model_to_check_matrices(dem, allow_undecomposed_hyperedges=True)
+    assert_csc_eq(mats.check_matrix, [[1]])
+    assert_csc_eq(mats.observables_matrix, [[1]])
+    assert np.allclose(mats.priors, np.array([0.34]))
+
+    mats = detector_error_model_to_check_matrices(
+        dem, allow_undecomposed_hyperedges=True, separate_observable_collisions=True
+    )
+    assert_csc_eq(mats.check_matrix, [[1, 1]])
+    assert_csc_eq(mats.observables_matrix, [[0, 1]])
+    assert np.allclose(mats.priors, np.array([0.3, 0.1]))
+
+
 def generate_shot_data():
     d = 7
     p = 0.007

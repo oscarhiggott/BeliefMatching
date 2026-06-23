@@ -73,7 +73,9 @@ class DemMatrices:
 
 
 def detector_error_model_to_check_matrices(
-    dem: stim.DetectorErrorModel, allow_undecomposed_hyperedges: bool = False
+    dem: stim.DetectorErrorModel,
+    allow_undecomposed_hyperedges: bool = False,
+    separate_observable_collisions: bool = False,
 ) -> DemMatrices:
     """
     Convert a `stim.DetectorErrorModel` into a `DemMatrices` object.
@@ -86,6 +88,10 @@ def detector_error_model_to_check_matrices(
         If True, don't raise an exception if a hyperedge is not decomposable. Instead, the hyperedge `h` is still added
         to the `DemMatrices.check_matrix`, `DemMatrices.observables_matrix` and `DemMatrices.priors` but it will not
         have any edges in its decomposition in `DemMatrices.hyperedge_to_edge_matrix[:, h]`.
+    separate_observable_collisions: bool
+        If True, keep hyperedges with the same detectors but different observables as separate mechanisms instead
+        of merging them (which silently keeps only one of the observables). Defaults to False to preserve
+        existing behaviour.
     Returns
     -------
     DemMatrices
@@ -103,11 +109,16 @@ def detector_error_model_to_check_matrices(
     ) -> None:
         hyperedge_dets = iter_set_xor(detectors)
         hyperedge_obs = iter_set_xor(observables)
+        hyperedge_key = (
+            (hyperedge_dets, hyperedge_obs)
+            if separate_observable_collisions
+            else hyperedge_dets
+        )
 
-        if hyperedge_dets not in hyperedge_ids:
-            hyperedge_ids[hyperedge_dets] = len(hyperedge_ids)
-            priors_dict[hyperedge_ids[hyperedge_dets]] = 0.0
-        hid = hyperedge_ids[hyperedge_dets]
+        if hyperedge_key not in hyperedge_ids:
+            hyperedge_ids[hyperedge_key] = len(hyperedge_ids)
+            priors_dict[hyperedge_ids[hyperedge_key]] = 0.0
+        hid = hyperedge_ids[hyperedge_key]
         hyperedge_obs_map[hid] = hyperedge_obs
         priors_dict[hid] = priors_dict[hid] * (1 - prob) + prob * (1 - priors_dict[hid])
 
@@ -156,8 +167,13 @@ def detector_error_model_to_check_matrices(
             pass
         else:
             raise NotImplementedError()
+    hyperedge_dets_by_id = (
+        {v: k[0] for k, v in hyperedge_ids.items()}
+        if separate_observable_collisions
+        else {v: k for k, v in hyperedge_ids.items()}
+    )
     check_matrix = dict_to_csc_matrix(
-        {v: k for k, v in hyperedge_ids.items()},
+        hyperedge_dets_by_id,
         shape=(dem.num_detectors, len(hyperedge_ids)),
     )
     observables_matrix = dict_to_csc_matrix(
