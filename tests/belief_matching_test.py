@@ -197,3 +197,50 @@ def test_belief_matching_sinter_multiple_obs():
         decoders=["beliefmatching"],
         custom_decoders={"beliefmatching": BeliefMatchingSinterDecoder()},
     )
+
+
+def test_obs_map_picks_highest_probability_mechanism():
+    # Two mechanisms share a detector pattern but differ in observables (issue #4).
+    # The higher-probability mechanism's observables must be selected, and the result
+    # must not depend on the order of the error instructions in the DEM. This covers
+    # both the hyperedge-level matrix (used when BP converges) and the edge-level
+    # matrix (used by the matching fallback).
+    dem_a = stim.DetectorErrorModel("error(0.4) D0 L0\nerror(0.001) D0 L1")
+    dem_b = stim.DetectorErrorModel("error(0.001) D0 L1\nerror(0.4) D0 L0")
+    mats_a = detector_error_model_to_check_matrices(dem_a)
+    mats_b = detector_error_model_to_check_matrices(dem_b)
+    assert_csc_eq(mats_a.observables_matrix, [[1], [0]])
+    assert_csc_eq(mats_b.observables_matrix, [[1], [0]])
+    assert_csc_eq(mats_a.edge_observables_matrix, [[1], [0]])
+    assert_csc_eq(mats_b.edge_observables_matrix, [[1], [0]])
+    # The probability merge is unchanged by this fix.
+    assert np.allclose(mats_a.priors, mats_b.priors)
+    assert np.allclose(mats_a.priors, np.array([0.4 + 0.001 - 2 * 0.4 * 0.001]))
+
+
+def test_obs_map_single_mechanism_unchanged():
+    # Hyperedges and edges with a single mechanism keep their observables, so the
+    # matrices are identical to the pre-fix behaviour for ordinary DEMs.
+    dem = stim.DetectorErrorModel("error(0.3) D0 D1 L0\nerror(0.05) D1 D2 L1")
+    mats = detector_error_model_to_check_matrices(dem)
+    assert_csc_eq(mats.observables_matrix, [[1, 0], [0, 1]])
+    assert_csc_eq(mats.edge_observables_matrix, [[1, 0], [0, 1]])
+
+
+def test_obs_map_tie_break_is_deterministic():
+    # More than two candidates, with two equal probabilities: the tie must be broken
+    # deterministically (smallest sorted observable indices), independently of the
+    # order in which the mechanisms appear in the DEM.
+    dem_a = stim.DetectorErrorModel(
+        "error(0.3) D0 L2\nerror(0.4) D0 L1\nerror(0.4) D0 L0"
+    )
+    dem_b = stim.DetectorErrorModel(
+        "error(0.4) D0 L0\nerror(0.3) D0 L2\nerror(0.4) D0 L1"
+    )
+    mats_a = detector_error_model_to_check_matrices(dem_a)
+    mats_b = detector_error_model_to_check_matrices(dem_b)
+    # L1 and L0 tie at 0.4; the deterministic tie-break selects {L0}.
+    expected = [[0], [1], [0]]
+    assert_csc_eq(mats_a.observables_matrix, expected)
+    assert_csc_eq(mats_b.observables_matrix, expected)
+    assert np.allclose(mats_a.priors, mats_b.priors)

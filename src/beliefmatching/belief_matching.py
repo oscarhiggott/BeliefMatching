@@ -93,8 +93,13 @@ def detector_error_model_to_check_matrices(
     """
     hyperedge_ids: Dict[FrozenSet[int], int] = {}
     edge_ids: Dict[FrozenSet[int], int] = {}
-    hyperedge_obs_map: Dict[int, FrozenSet[int]] = {}
-    edge_obs_map: Dict[int, FrozenSet[int]] = {}
+    # Candidates of (probability, observable set) for each hyperedge/edge. When several
+    # error mechanisms share a detector pattern but differ in observables (issue #4),
+    # the observable set assigned to the hyperedge/edge is the one of the highest
+    # probability mechanism, so that the result does not depend on the order in which
+    # the error instructions appear in the DEM.
+    hyperedge_obs_candidates: Dict[int, List[Tuple[float, FrozenSet[int]]]] = {}
+    edge_obs_candidates: Dict[int, List[Tuple[float, FrozenSet[int]]]] = {}
     priors_dict: Dict[int, float] = {}
     hyperedge_to_edge: Dict[int, FrozenSet[int]] = {}
 
@@ -108,7 +113,7 @@ def detector_error_model_to_check_matrices(
             hyperedge_ids[hyperedge_dets] = len(hyperedge_ids)
             priors_dict[hyperedge_ids[hyperedge_dets]] = 0.0
         hid = hyperedge_ids[hyperedge_dets]
-        hyperedge_obs_map[hid] = hyperedge_obs
+        hyperedge_obs_candidates.setdefault(hid, []).append((prob, hyperedge_obs))
         priors_dict[hid] = priors_dict[hid] * (1 - prob) + prob * (1 - priors_dict[hid])
 
         eids = []
@@ -130,7 +135,7 @@ def detector_error_model_to_check_matrices(
                 edge_ids[e_dets] = len(edge_ids)
             eid = edge_ids[e_dets]
             eids.append(eid)
-            edge_obs_map[eid] = e_obs
+            edge_obs_candidates.setdefault(eid, []).append((prob, e_obs))
 
         if hid not in hyperedge_to_edge:
             hyperedge_to_edge[hid] = frozenset(eids)
@@ -156,6 +161,23 @@ def detector_error_model_to_check_matrices(
             pass
         else:
             raise NotImplementedError()
+
+    def most_likely_obs(
+        candidates: List[Tuple[float, FrozenSet[int]]]
+    ) -> FrozenSet[int]:
+        # Highest-probability mechanism wins; ties are broken deterministically by the
+        # sorted observable indices so that the output never depends on the order of
+        # the error instructions in the DEM.
+        return max(candidates, key=lambda t: (t[0], sorted(t[1])))[1]
+
+    hyperedge_obs_map: Dict[int, FrozenSet[int]] = {
+        hid: most_likely_obs(candidates)
+        for hid, candidates in hyperedge_obs_candidates.items()
+    }
+    edge_obs_map: Dict[int, FrozenSet[int]] = {
+        eid: most_likely_obs(candidates)
+        for eid, candidates in edge_obs_candidates.items()
+    }
     check_matrix = dict_to_csc_matrix(
         {v: k for k, v in hyperedge_ids.items()},
         shape=(dem.num_detectors, len(hyperedge_ids)),
