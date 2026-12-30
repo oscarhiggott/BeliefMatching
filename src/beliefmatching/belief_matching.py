@@ -1,19 +1,61 @@
 from typing import List, FrozenSet, Dict, Tuple, Union
 from dataclasses import dataclass
 
+import ldpc
+
 try:
+    _LDPC_MAJOR = int(ldpc.__version__.split(".")[0])
+except (AttributeError, ValueError):
+    _LDPC_MAJOR = 0
+
+if _LDPC_MAJOR >= 3:
+    # ldpc 3 replaced the bp_decoder function with the BpDecoder class and
+    # renamed its keyword arguments. Translate the ldpc 2 arguments below so
+    # the same BeliefMatching call works with both versions.
+    _CHECK_UPDATE = {
+        "product_sum": "ProductSum",
+        "product_sum_log": "ProductSum",
+        "minimum_sum": "MinSum",
+        "minimum_sum_log": "MinSum",
+    }
+    _SCHEDULE = {
+        "parallel": "Flooding",
+        "serial": "SerialHorizontalCheckwise",
+    }
+
+    def create_decoder(pcm, priors, **kwargs):
+        kwargs = dict(kwargs)
+        bp_method = kwargs.pop("bp_method", "product_sum")
+        if bp_method not in _CHECK_UPDATE:
+            raise ValueError(f"Unknown bp_method {bp_method!r}")
+        schedule = kwargs.pop("schedule", "parallel")
+        if schedule not in _SCHEDULE:
+            raise ValueError(f"Unknown schedule {schedule!r}")
+        # ldpc 3 always decodes syndromes and has no random serial schedule.
+        kwargs.pop("input_vector_type", None)
+        kwargs.pop("random_schedule_seed", None)
+        return ldpc.BpDecoder(
+            pcm,
+            channel_probs=list(priors),
+            max_iterations=kwargs.pop("max_iter", 20),
+            check_update=_CHECK_UPDATE[bp_method],
+            schedule=_SCHEDULE[schedule],
+            **kwargs,
+        )
+
+elif _LDPC_MAJOR == 2:
     from ldpc import BpDecoder
 
     def create_decoder(pcm, priors, **kwargs):
         return BpDecoder(pcm=pcm, error_channel=list(priors), **kwargs)
-except ImportError:
+
+else:
     from ldpc import bp_decoder
 
     def create_decoder(pcm, priors, **kwargs):
         return bp_decoder(parity_check_matrix=pcm, channel_probs=priors, **kwargs)
 
 
-from ldpc import bp_decoder
 from scipy.sparse import csc_matrix
 import numpy as np
 
@@ -341,7 +383,12 @@ class BeliefMatching:
             `predictions[i]` is 1 if the decoder predicts observable `i` was flipped and 0 otherwise.
         """
         corr = self._bpd.decode(syndrome)
-        if self._bpd.converge:
+        converged = (
+            self._bpd.converged
+            if hasattr(self._bpd, "converged")
+            else self._bpd.converge
+        )
+        if converged:
             return (self._matrices.observables_matrix @ corr) % 2
         llrs = self._bpd.log_prob_ratios
         ps_h = 1 / (1 + np.exp(llrs))
